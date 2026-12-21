@@ -51,6 +51,7 @@ const REP = (() => {
   const dataURL = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
 
   async function fotosPDF(doc, y, fotos, titulo) {
+    fotos = fotos.filter(f => f.blob && f.blob.size);
     if (!fotos.length) return y;
     y = seccion(doc, y, titulo || 'Registro fotográfico');
     const colW = (W(doc) - 2 * MX - 6) / 2;

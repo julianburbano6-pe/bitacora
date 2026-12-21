@@ -1,8 +1,8 @@
-const CACHE = 'bitacora-obra-v1';
+const CACHE = 'bitacora-obra-v2';
 const FILES = ['./', './index.html', './styles.css', './db.js', './catalogo.js', './app.js', './reportes.js',
   './jspdf.umd.min.js', './jspdf.plugin.autotable.min.js', './xlsx.mini.min.js', './manifest.webmanifest',
   './icon-192.png', './icon-512.png', './maskable-512.png', './apple-touch-icon.png'];
-self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
+self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;

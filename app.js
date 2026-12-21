@@ -327,7 +327,12 @@ function flushSave() { clearTimeout(saveT); if (saveFn) { const f = saveFn; save
 const saveDia = () => scheduleSave(() => { const d = S.dia; d.updated = Date.now(); S.dias[d.id] = clone(d); DB.put('dias', S.dias[d.id]); const si = $('#saveInd'); if (si) si.textContent = 'Guardado ✓'; });
 async function afterDia() {
   recalcDia(); initFirma();
-  const fs = await DB.byOwner(S.dia.id); S.fotos = fs.sort((a, b) => a.n - b.n); renderFotos();
+  const fs = await DB.byOwner(S.dia.id);
+  for (const f of fs.filter(f => !f.blob || !f.blob.size)) await DB.del('fotos', f.id);
+  S.fotos = fs.filter(f => f.blob && f.blob.size).sort((a, b) => a.n - b.n);
+  S.fotos.forEach((f, i) => { if (f.n !== i + 1) { f.n = i + 1; DB.put('fotos', f); } });
+  if (S.dia.nFotos !== S.fotos.length && S.dias[S.dia.id]) { S.dia.nFotos = S.fotos.length; saveDia(); }
+  renderFotos();
 }
 function renderFotos() {
   const box = document.querySelector('[data-fotos]'); if (!box) return;
@@ -340,20 +345,50 @@ function renderFotos() {
     : '<div class="empty">Sin fotos todavía</div>';
   recalcDia();
 }
+// Mide la foto sin decodificarla completa (las de 48/64 MP del celular agotan la memoria si se abren enteras).
+function medirFoto(file) {
+  return new Promise((res, rej) => {
+    const u = URL.createObjectURL(file), im = new Image();
+    im.onload = () => { URL.revokeObjectURL(u); res({ w: im.naturalWidth, h: im.naturalHeight, im }); };
+    im.onerror = () => { URL.revokeObjectURL(u); rej(new Error('formato')); };
+    im.src = u;
+  });
+}
+async function abrirReducida(file, max) {
+  let dim = null;
+  try { dim = await medirFoto(file); } catch (e) { /* se intenta igual con createImageBitmap */ }
+  if (dim && dim.w && dim.h) {
+    const k = Math.min(1, max / Math.max(dim.w, dim.h));
+    // Solo se da el ancho: el navegador conserva la proporción y reduce la foto mientras la abre.
+    try { return await createImageBitmap(file, { imageOrientation: 'from-image', resizeWidth: Math.max(1, Math.round(dim.w * k)), resizeQuality: 'high' }); }
+    catch (e) { /* sigue con la siguiente forma */ }
+  }
+  try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch (e) { if (dim) return dim.im; throw e; }
+}
 async function procesarFoto(file, d) {
-  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
-  const max = 1600, k = Math.min(1, max / Math.max(bmp.width, bmp.height));
-  const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+  const max = 1600; let bmp;
+  try { bmp = await abrirReducida(file, max); }
+  catch (e) { if (/heic|heif/i.test(file.type) || /\.(heic|heif)$/i.test(file.name || '')) throw new Error('heic'); throw e; }
+  const bw = bmp.width || bmp.naturalWidth, bh = bmp.height || bmp.naturalHeight;
+  if (!bw || !bh) throw new Error('formato');
+  const k = Math.min(1, max / Math.max(bw, bh));
+  const w = Math.round(bw * k), h = Math.round(bh * k);
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const x = c.getContext('2d'); x.drawImage(bmp, 0, 0, w, h);
+  if (bmp.close) bmp.close();
   const now = new Date(), txt = `${fechaCorta(d.fecha)} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')} · ${obra(d.obra).nombre}${d.frente ? ' · ' + d.frente : ''}`;
   const fs = Math.max(14, Math.round(w / 45));
   x.font = `bold ${fs}px sans-serif`;
   x.fillStyle = 'rgba(0,0,0,.6)'; x.fillRect(0, h - fs * 1.8, w, fs * 1.8);
   x.fillStyle = '#F2B705'; x.fillRect(0, h - fs * 1.8, fs * 0.4, fs * 1.8);
   x.fillStyle = '#fff'; x.fillText(txt, fs * 0.8, h - fs * 0.6, w - fs * 1.2);
-  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.78));
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.78));
+  c.width = c.height = 0;
+  if (!blob || !blob.size) throw new Error('memoria');
+  return blob;
 }
+const motivoFoto = e => e && e.message === 'heic' ? 'formato HEIC (cámbialo a JPG en Ajustes de la cámara)' : e && e.message === 'formato' ? 'formato no reconocido' : e && e.name === 'QuotaExceededError' ? 'el celular no tiene espacio' : 'muy pesada o dañada';
 function initFirma() {
   const c = $('#sig'); if (!c) return;
   const r = c.getBoundingClientRect(); c.width = r.width * 2; c.height = r.height * 2;
@@ -599,18 +634,26 @@ $('#main').addEventListener('change', async e => {
   if (el.dataset.a === 'fotoIn') {
     const files = [...el.files]; if (!files.length) return; toast(`Procesando ${files.length} foto(s)…`);
     if (!S.dias[S.dia.id]) { S.dia.updated = Date.now(); S.dias[S.dia.id] = clone(S.dia); await DB.put('dias', S.dias[S.dia.id]); }
-    for (const file of files) {
-      try { const blob = await procesarFoto(file, S.dia); const f = { id: uid(), owner: S.dia.id, n: S.fotos.length + 1, desc: '', blob, ts: Date.now() }; await DB.put('fotos', f); S.fotos.push(f); }
-      catch (err) { toast('No se pudo leer una foto'); }
+    const fallas = []; let ok = 0;
+    for (const [i, file] of files.entries()) {
+      if (files.length > 1) toast(`Procesando foto ${i + 1} de ${files.length}…`, 60000);
+      try { const blob = await procesarFoto(file, S.dia); const f = { id: uid(), owner: S.dia.id, n: S.fotos.length + 1, desc: '', blob, ts: Date.now() }; await DB.put('fotos', f); S.fotos.push(f); ok++; }
+      catch (err) { console.error('Foto', file.name, err); fallas.push(`${file.name || 'foto ' + (i + 1)}: ${motivoFoto(err)}`); }
     }
-    S.dia.nFotos = S.fotos.length; saveDia(); renderFotos(); toast(`📷 ${files.length} foto(s) agregada(s)`); el.value = '';
+    el.value = '';
+    S.dia.nFotos = S.fotos.length; saveDia(); renderFotos();
+    if (!fallas.length) toast(`📷 ${ok} foto(s) agregada(s)`);
+    else { toast(`📷 ${ok} de ${files.length} foto(s) agregada(s)`, 4000); alert(`No se pudieron guardar ${fallas.length} foto(s):\n\n${fallas.join('\n')}\n\nLas demás sí quedaron guardadas.`); }
   }
   if (el.dataset.a === 'soporteIn') {
     const file = el.files[0]; if (!file) return;
     if (!S.movs[S.mov.id]) { S.movs[S.mov.id] = clone(S.mov); await DB.put('movs', S.movs[S.mov.id]); }
-    const blob = await procesarFoto(file, { fecha: S.mov.fecha, obra: S.mov.obra, frente: 'Soporte ' + (S.mov.persona || '') });
-    await DB.put('fotos', { id: uid(), owner: 'mov:' + S.mov.id, n: 1, desc: 'Soporte', blob, ts: Date.now() });
-    renderSoporte(); toast('Soporte guardado'); el.value = '';
+    try {
+      const blob = await procesarFoto(file, { fecha: S.mov.fecha, obra: S.mov.obra, frente: 'Soporte ' + (S.mov.persona || '') });
+      await DB.put('fotos', { id: uid(), owner: 'mov:' + S.mov.id, n: 1, desc: 'Soporte', blob, ts: Date.now() });
+      renderSoporte(); toast('Soporte guardado');
+    } catch (err) { console.error('Soporte', err); alert(`No se pudo guardar el soporte: ${motivoFoto(err)}.`); }
+    el.value = '';
   }
   if (el.dataset.a === 'restore') restaurar(el.files[0]);
   if (el.id === 'repFecha') S.p.fecha = el.value;
