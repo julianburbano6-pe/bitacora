@@ -1,0 +1,17 @@
+{
+  "name": "Bitácora de Obra y Cuentas",
+  "short_name": "Bitácora Obra",
+  "description": "Bitácora diaria de obra, registro fotográfico y control de préstamos y gastos.",
+  "lang": "es-CO",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1B1B1B",
+  "theme_color": "#F2B705",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
