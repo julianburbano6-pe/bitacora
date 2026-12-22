@@ -1,0 +1,17 @@
+{
+  "name": "Mi Rumbo · Hábitos y Metas",
+  "short_name": "Mi Rumbo",
+  "description": "Hábitos, planner diario y metas anuales, mensuales y semanales.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#211710",
+  "theme_color": "#4E0F1D",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

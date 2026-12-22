@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#4E0F1D">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="description" content="Hábitos, planner diario y metas anuales, mensuales y semanales.">
+<title>Mi Rumbo · Hábitos y Metas</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body data-tema="cafe">
+<aside id="side"></aside>
+<header id="top"><a class="tb" href="#/"><img src="icon-192.png" alt=""><b class="gold-t">Mi Rumbo</b></a><a class="hb2" href="#/enfoque" aria-label="Modo enfoque">⏱</a><a class="hb2" href="#/ajustes" aria-label="Ajustes">⚙️</a></header>
+<main id="main"></main>
+<nav id="nav"></nav>
+<button id="fab" data-a="fab" aria-label="Agregar">＋</button>
+<div id="modal" hidden></div>
+<div id="toast" hidden></div>
+<script src="jspdf.umd.min.js" defer></script>
+<script src="jspdf.plugin.autotable.min.js" defer></script>
+<script src="xlsx.mini.min.js" defer></script>
+<script src="core.js" defer></script>
+<script src="ui.js" defer></script>
+<script src="schemas.js" defer></script>
+<script src="flows.js" defer></script>
+<script src="views1.js" defer></script>
+<script src="views2.js" defer></script>
+<script src="views3.js" defer></script>
+<script src="io.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>
