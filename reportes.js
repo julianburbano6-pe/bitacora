@@ -50,7 +50,8 @@ const REP = (() => {
   const limpia = s => (s || '').replace(/^[^\wÁÉÍÓÚÑáéíóúñ]+\s*/u, '');
   const dataURL = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
 
-  async function fotosPDF(doc, y, fotos, titulo) {
+  async function fotosPDF(doc, y, fotos, titulo, op = {}) {
+    const et = op.etiqueta || 'Foto', maxH = op.maxH || 75;
     fotos = fotos.filter(f => f.blob && f.blob.size);
     if (!fotos.length) return y;
     y = seccion(doc, y, titulo || 'Registro fotográfico');
@@ -59,9 +60,10 @@ const REP = (() => {
       const par = fotos.slice(i, i + 2), items = [];
       for (const f of par) {
         const bmp = await createImageBitmap(f.blob); let w = colW, h = bmp.height / bmp.width * w;
-        if (h > 75) { h = 75; w = bmp.width / bmp.height * h; }
+        if (h > maxH) { h = maxH; w = bmp.width / bmp.height * h; }
+        if (bmp.close) bmp.close();
         doc.setFontSize(8.5);
-        const cap = doc.splitTextToSize(`Foto ${f.n}${f.fechaTxt ? ' (' + f.fechaTxt + ')' : ''}: ${f.desc || 'Sin descripción'}`, colW);
+        const cap = doc.splitTextToSize(f.cap || `${et} ${f.n}${f.fechaTxt ? ' (' + f.fechaTxt + ')' : ''}: ${f.desc || 'Sin descripción'}`, colW);
         items.push({ f, w, h, cap, url: await dataURL(f.blob) });
       }
       const rowH = Math.max(...items.map(t => t.h + t.cap.length * 3.8 + 6));
@@ -70,7 +72,7 @@ const REP = (() => {
         const x = MX + k * (colW + 6);
         doc.setDrawColor(210); doc.setLineWidth(0.2); doc.rect(x, y, colW, rowH - 2);
         doc.addImage(t.url, 'JPEG', x + (colW - t.w) / 2, y + 1, t.w - 0.1, t.h - 1);
-        doc.setFillColor(...AM); doc.rect(x + 2, y + 2, 14, 5.5, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(...NG); doc.text(`Foto ${t.f.n}`, x + 3, y + 5.8);
+        doc.setFillColor(...AM); doc.setFont('helvetica', 'bold'); doc.setFontSize(8); const lb = `${et} ${t.f.n}`; doc.rect(x + 2, y + 2, doc.getTextWidth(lb) + 2.5, 5.5, 'F'); doc.setTextColor(...NG); doc.text(lb, x + 3, y + 5.8);
         doc.setTextColor(0); doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.text(t.cap, x + 1.5, y + t.h + 3.5);
       });
       y += rowH + 2;
@@ -159,7 +161,7 @@ const REP = (() => {
     return doc;
   }
 
-  function pdfCuentas(movs, persona) {
+  async function pdfCuentas(movs, persona) {
     const doc = newDoc(); movs = movs.slice().sort((a, b) => a.fecha.localeCompare(b.fecha));
     const c = movs.map(movCalc);
     const tv = movs.reduce((s, m) => s + money(m.valor), 0), td = c.reduce((s, x) => s + x.dev, 0), ts = c.reduce((s, x) => s + x.saldo, 0);
@@ -176,6 +178,13 @@ const REP = (() => {
       { styles: { fontSize: 7.3, cellPadding: 1.3 }, didParseCell: h => { if (h.section === 'body' && h.column.index === h.table.columns.length - 1) { const v = String(h.cell.raw); h.cell.styles.textColor = v.startsWith('Pagado') ? [46, 125, 50] : v.startsWith('Abonado') ? [160, 100, 0] : [198, 40, 40]; h.cell.styles.fontStyle = 'bold'; } } });
     const ab = movs.flatMap(m => (m.abonos || []).map(a => [fechaCorta(a.fecha), m.persona, m.desc || m.categoria, a.medio, a.nota || '', cop(money(a.valor))]));
     if (ab.length) { y = seccion(doc, y, 'Abonos y devoluciones recibidas'); y = tb(doc, y, ['Fecha', 'Persona', 'De', 'Medio', 'Nota', 'Valor'], ab, { columnStyles: { 5: { halign: 'right' } } }); }
+    // Soportes (recibos, facturas, comprobantes) de cada movimiento del estado de cuenta
+    const sop = []; let k = 0;
+    for (const m of movs) {
+      const fs = (await DB.byOwner('mov:' + m.id)).filter(f => f.blob && f.blob.size).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+      for (const f of fs) { k++; sop.push({ blob: f.blob, n: k, cap: `Soporte ${k}: ${fechaCorta(m.fecha)} · ${m.tipo === 'prestamo' ? 'Préstamo' : 'Gasto'}${persona ? '' : ' · ' + (m.persona || '')} · ${m.categoria || ''}${m.desc ? ' – ' + m.desc : ''} · ${cop(money(m.valor))}` }); }
+    }
+    if (sop.length) { doc.addPage(); y = await fotosPDF(doc, TOP, sop, 'Soportes de los movimientos', { etiqueta: 'Soporte', maxH: 105 }); }
     cabeceras(doc, persona ? `ESTADO DE CUENTA · ${persona.toUpperCase()}` : 'RESUMEN DE PRÉSTAMOS Y GASTOS', `Corte al ${fechaLarga(hoyISO())}`, S.cfg.residente ? 'Elaboró: ' + S.cfg.residente : '');
     return doc;
   }

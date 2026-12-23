@@ -275,7 +275,7 @@ function vDia() {
   const fotos = `<div class="hint">Las fotos se numeran solas y llevan la fecha y la obra impresas. Escribe la descripción debajo de cada una (toca una actividad para usarla como descripción).</div>
     <div class="fotos" data-fotos></div>
     <div class="btns" style="margin-top:10px"><label class="btn">📷 Tomar foto<input type="file" accept="image/*" capture="environment" data-a="fotoIn" hidden></label>
-    <label class="btn dark">🖼️ Galería<input type="file" accept="image/*" multiple data-a="fotoIn" hidden></label></div>`;
+    <label class="btn dark">🖼️ Galería<input type="file" accept="image/*,.heic,.heif" multiple data-a="fotoIn" hidden></label></div>`;
   const cierre = `
     <label class="f"><span>Resumen del día</span><textarea data-f="resumen" rows="5" placeholder="Toca “Generar resumen automático”">${esc(d.resumen)}</textarea></label>
     <button class="btn line sm" data-a="resumenAuto" style="margin-bottom:12px">✨ Generar resumen automático</button>
@@ -366,10 +366,55 @@ async function abrirReducida(file, max) {
   try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); }
   catch (e) { if (dim) return dim.im; throw e; }
 }
+// Fotos HEIC/HEIF (formato de alta eficiencia de Samsung y iPhone): Chrome no las abre, así que se convierten a JPG.
+let heicLib;
+const cargarHeic = () => heicLib ||= new Promise((res, rej) => {
+  const sc = document.createElement('script'); sc.src = 'heic2any.min.js';
+  sc.onload = () => res(window.heic2any); sc.onerror = () => { heicLib = null; rej(new Error('heic')); };
+  document.head.appendChild(sc);
+});
+async function esHeic(file) {
+  if (/heic|heif/i.test(file.type) || /\.(heic|heif|hif)$/i.test(file.name || '')) return true;
+  try { const t = new TextDecoder().decode(await file.slice(4, 12).arrayBuffer()); return /^ftyp(heic|heix|heim|heis|hevc|hevx|mif1|msf1)/.test(t); } catch (e) { return false; }
+}
+async function heicAJpg(file) {
+  const h2a = await cargarHeic();
+  let out = await h2a({ blob: file, toType: 'image/jpeg', quality: 0.9 });
+  if (Array.isArray(out)) out = out[0];
+  return out;
+}
+// Soportes en PDF: cada página se convierte en imagen para verla en la app e incluirla en el estado de cuenta.
+const esPDF = f => /pdf/i.test(f.type) || /\.pdf$/i.test(f.name || '');
+let pdfLib;
+const cargarPDF = () => pdfLib ||= import('./pdfjs/pdf.min.mjs').then(m => { m.GlobalWorkerOptions.workerSrc = new URL('pdfjs/pdf.worker.min.mjs', location.href).href; return m; }).catch(e => { pdfLib = null; throw e; });
+async function pdfAImagenes(file, maxPag = 10) {
+  const lib = await cargarPDF(), base = new URL('pdfjs/', location.href).href;
+  let pdf, tarea;
+  try { tarea = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), standardFontDataUrl: base + 'standard_fonts/', wasmUrl: base + 'wasm/', isEvalSupported: false }); pdf = await tarea.promise; }
+  catch (e) { console.error('PDF', e); throw new Error('pdf'); }
+  const out = [], n = Math.min(pdf.numPages, maxPag);
+  for (let i = 1; i <= n; i++) {
+    const pg = await pdf.getPage(i), v1 = pg.getViewport({ scale: 1 });
+    const vp = pg.getViewport({ scale: Math.min(3, 2000 / Math.max(v1.width, v1.height)) });
+    const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    await pg.render({ canvasContext: x, canvas: c, viewport: vp }).promise;
+    const b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85)); c.width = c.height = 0; pg.cleanup();
+    if (!b || !b.size) throw new Error('memoria');
+    out.push(b);
+  }
+  const total = pdf.numPages; tarea.destroy();
+  if (total > maxPag) toast(`El PDF tiene ${total} páginas: se guardaron las primeras ${maxPag}`, 4000);
+  return out;
+}
 async function procesarFoto(file, d) {
   const max = 1600; let bmp;
   try { bmp = await abrirReducida(file, max); }
-  catch (e) { if (/heic|heif/i.test(file.type) || /\.(heic|heif)$/i.test(file.name || '')) throw new Error('heic'); throw e; }
+  catch (e) {
+    if (!(await esHeic(file))) throw e;
+    let jpg; try { jpg = await heicAJpg(file); } catch (e2) { console.error('HEIC', e2); throw new Error('heic'); }
+    bmp = await abrirReducida(jpg, max);
+  }
   const bw = bmp.width || bmp.naturalWidth, bh = bmp.height || bmp.naturalHeight;
   if (!bw || !bh) throw new Error('formato');
   const k = Math.min(1, max / Math.max(bw, bh));
@@ -388,7 +433,7 @@ async function procesarFoto(file, d) {
   if (!blob || !blob.size) throw new Error('memoria');
   return blob;
 }
-const motivoFoto = e => e && e.message === 'heic' ? 'formato HEIC (cámbialo a JPG en Ajustes de la cámara)' : e && e.message === 'formato' ? 'formato no reconocido' : e && e.name === 'QuotaExceededError' ? 'el celular no tiene espacio' : 'muy pesada o dañada';
+const motivoFoto = e => e && e.message === 'heic' ? 'foto HEIC que no se pudo convertir' : e && e.message === 'formato' ? 'formato no reconocido' : e && e.name === 'QuotaExceededError' ? 'el celular no tiene espacio' : 'muy pesada o dañada';
 function initFirma() {
   const c = $('#sig'); if (!c) return;
   const r = c.getBoundingClientRect(); c.width = r.width * 2; c.height = r.height * 2;
@@ -518,9 +563,9 @@ function vMov() {
     <span class="muted">Concepto</span><div class="chips" data-chips="categoria">${L('categorias').map(x => `<button class="chip ${x === m.categoria ? 'on' : ''}" data-a="movChip" data-f="categoria" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>
     <label class="f"><span>Descripción (qué se transportó / compró)</span><input data-m="desc" value="${esc(m.desc)}" placeholder="Ej: Flete de 2 viajes de arena a la obra"></label>
     <span class="muted">Medio de pago</span><div class="chips" data-chips="medio">${L('medios').map(x => `<button class="chip ${x === m.medio ? 'on' : ''}" data-a="movChip" data-f="medio" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>
-    <span class="muted">Soporte (foto del recibo, factura o comprobante)</span>
+    <span class="muted">Soporte (foto o PDF del recibo, factura o comprobante)</span>
     <div id="soporte" style="margin:6px 0 10px"></div>
-    <div class="btns"><label class="btn sm">📷 Foto<input type="file" accept="image/*" capture="environment" data-a="soporteIn" hidden></label><label class="btn sm dark">🖼️ Galería<input type="file" accept="image/*" data-a="soporteIn" hidden></label></div>
+    <div class="btns"><label class="btn sm">📷 Foto<input type="file" accept="image/*" capture="environment" data-a="soporteIn" hidden></label><label class="btn sm dark">🖼️ Galería<input type="file" accept="image/*,.heic,.heif" multiple data-a="soporteIn" hidden></label><label class="btn sm line">📄 PDF<input type="file" accept="application/pdf,.pdf" multiple data-a="soporteIn" hidden></label></div>
     <label class="f" style="margin-top:10px"><span>Observaciones</span><input data-m="obs" value="${esc(m.obs || '')}"></label>
   </div>
   <div class="card"><h3>💵 Devoluciones / abonos</h3>
@@ -646,14 +691,21 @@ $('#main').addEventListener('change', async e => {
     else { toast(`📷 ${ok} de ${files.length} foto(s) agregada(s)`, 4000); alert(`No se pudieron guardar ${fallas.length} foto(s):\n\n${fallas.join('\n')}\n\nLas demás sí quedaron guardadas.`); }
   }
   if (el.dataset.a === 'soporteIn') {
-    const file = el.files[0]; if (!file) return;
+    const files = [...el.files]; if (!files.length) return;
     if (!S.movs[S.mov.id]) { S.movs[S.mov.id] = clone(S.mov); await DB.put('movs', S.movs[S.mov.id]); }
-    try {
-      const blob = await procesarFoto(file, { fecha: S.mov.fecha, obra: S.mov.obra, frente: 'Soporte ' + (S.mov.persona || '') });
-      await DB.put('fotos', { id: uid(), owner: 'mov:' + S.mov.id, n: 1, desc: 'Soporte', blob, ts: Date.now() });
-      renderSoporte(); toast('Soporte guardado');
-    } catch (err) { console.error('Soporte', err); alert(`No se pudo guardar el soporte: ${motivoFoto(err)}.`); }
-    el.value = '';
+    const fallas = []; let ok = 0;
+    for (const file of files) {
+      try {
+        let blobs;
+        if (esPDF(file)) { toast('Leyendo el PDF…', 60000); blobs = await pdfAImagenes(file); }
+        else blobs = [await procesarFoto(file, { fecha: S.mov.fecha, obra: S.mov.obra, frente: 'Soporte ' + (S.mov.persona || '') })];
+        for (const [i, blob] of blobs.entries()) await DB.put('fotos', { id: uid(), owner: 'mov:' + S.mov.id, n: 1, desc: blobs.length > 1 ? `Soporte (${file.name || 'PDF'}, pág. ${i + 1})` : 'Soporte', blob, ts: Date.now() + i });
+        ok += blobs.length;
+      } catch (err) { console.error('Soporte', file.name, err); fallas.push(`${file.name || 'archivo'}: ${err && err.message === 'pdf' ? 'PDF dañado o con clave' : motivoFoto(err)}`); }
+    }
+    el.value = ''; renderSoporte();
+    if (ok) toast(ok > 1 ? `Soporte guardado (${ok} páginas o fotos)` : 'Soporte guardado');
+    if (fallas.length) alert(`No se pudo guardar:\n\n${fallas.join('\n')}`);
   }
   if (el.dataset.a === 'restore') restaurar(el.files[0]);
   if (el.id === 'repFecha') S.p.fecha = el.value;
@@ -724,8 +776,8 @@ const A = {
     const doc = await REP.pdfPeriodo(ds, `INFORME MENSUAL · ${MESES[m - 1].toUpperCase()} ${y}`, `${MESES[m - 1]} de ${y}`, false); REP.abrir(doc, `Informe_${MESES[m - 1]}_${y}.pdf`); },
   repTipo: el => { S.repTipo = el.dataset.v; render(); },
   repPdf: () => reporteSel(false), repEnviar: () => reporteSel(true),
-  pdfCuentas: () => REP.abrir(REP.pdfCuentas(Object.values(S.movs)), 'Resumen_prestamos_y_gastos.pdf'),
-  enviarCuentas: () => REP.compartir(REP.pdfCuentas(Object.values(S.movs)), 'Resumen_prestamos_y_gastos.pdf', 'Resumen de préstamos y gastos de obra'),
+  pdfCuentas: async () => REP.abrir(await REP.pdfCuentas(Object.values(S.movs)), 'Resumen_prestamos_y_gastos.pdf'),
+  enviarCuentas: async () => REP.compartir(await REP.pdfCuentas(Object.values(S.movs)), 'Resumen_prestamos_y_gastos.pdf', 'Resumen de préstamos y gastos de obra'),
   xlsCuentas: () => REP.xlsxCuentas(Object.values(S.movs)),
   xlsBitacora: async () => REP.xlsxBitacora(diasObra(), obra()),
   // cuentas
@@ -742,8 +794,8 @@ const A = {
   delSoporte: async el => { if (!confirm('¿Eliminar el soporte?')) return; await DB.del('fotos', el.dataset.id); renderSoporte(); },
   borrarMov: async () => { if (!confirm('¿Eliminar este movimiento?')) return; const id = S.mov.id; for (const f of await DB.byOwner('mov:' + id)) await DB.del('fotos', f.id); await DB.del('movs', id); delete S.movs[id]; saveFn = null; S.mov = null; S.view = 'cuentas'; S.stack = []; render(); },
   verPersona: el => go('persona', { persona: el.dataset.v }),
-  pdfPersona: el => { flushSave(); const p = el.dataset.v || S.mov.persona; if (!p) return toast('Primero escribe la persona'); REP.abrir(REP.pdfCuentas(Object.values(S.movs).filter(m => m.persona === p), p), `Estado_de_cuenta_${p}.pdf`); },
-  enviarPersona: el => { const p = el.dataset.v; REP.compartir(REP.pdfCuentas(Object.values(S.movs).filter(m => m.persona === p), p), `Estado_de_cuenta_${p}.pdf`, `Estado de cuenta de ${p}`); },
+  pdfPersona: async el => { flushSave(); const p = el.dataset.v || S.mov.persona; if (!p) return toast('Primero escribe la persona'); REP.abrir(await REP.pdfCuentas(Object.values(S.movs).filter(m => m.persona === p), p), `Estado_de_cuenta_${p}.pdf`); },
+  enviarPersona: async el => { const p = el.dataset.v; REP.compartir(await REP.pdfCuentas(Object.values(S.movs).filter(m => m.persona === p), p), `Estado_de_cuenta_${p}.pdf`, `Estado de cuenta de ${p}`); },
   abonoGlobal: () => { const p = S.p.persona, s = Object.values(S.movs).filter(m => m.persona === p).reduce((t, m) => t + movCalc(m).saldo, 0); openModal(`Pago de ${p}`, abonoForm(s), `<button class="btn block" data-a="guardarAbonoGlobal">✔ Repartir pago</button>`); },
   guardarAbonoGlobal: () => {
     let v = money($('#abV').value); if (!v) return toast('Escribe el valor');
