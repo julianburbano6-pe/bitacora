@@ -115,15 +115,16 @@ window.addEventListener('hashchange', () => { Modal.close(); App.render(); });
 
 /* ---------- Recordatorios (con la app abierta) ---------- */
 const avisados = new Set(JSON.parse(sessionStorage.getItem('mr_avisados') || '[]'));
-async function notificar(txt) {
+async function notificar(txt, esRecordatorio = false) {
   toast(txt, 6000);
+  if (window.MiRumboAndroid) { if (esRecordatorio) return; try { MiRumboAndroid.notificar(txt); } catch (e) { /* nada */ } if (navigator.vibrate) navigator.vibrate([120, 60, 120]); return; }
   try { if ('Notification' in window && Notification.permission === 'granted') { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) reg.showNotification('Mi Rumbo', { body: txt, icon: 'icon-192.png', badge: 'icon-192.png', tag: txt.slice(0, 40) }); else new Notification('Mi Rumbo', { body: txt, icon: 'icon-192.png' }); } } catch (e) { /* sin notificación */ }
   if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
 }
 function revisarRecordatorios() {
   if (!S.onboarded || S.cfg.recordatorios !== 'Sí') return;
   const hoy = D.today(), ahora = D.nowMin();
-  const aviso = (key, txt) => { if (avisados.has(key)) return; avisados.add(key); sessionStorage.setItem('mr_avisados', JSON.stringify([...avisados])); notificar(txt); };
+  const aviso = (key, txt) => { if (avisados.has(key)) return; avisados.add(key); sessionStorage.setItem('mr_avisados', JSON.stringify([...avisados])); notificar(txt, true); };
   for (const e of S.eventos.filter(x => x.estado === 'Programado' && x.hIni)) {
     const ini = D.tmin(e.hIni) + D.diff(e.fecha, hoy) * 1440; const rec = Number(e.recordatorio || 15);
     if (ahora >= ini - rec && ahora < ini + 5) aviso(`ev${e.id}${e.fecha}`, `📅 ${e.titulo} a las ${e.hIni}${e.lugar ? ' · ' + e.lugar : ''}`);
@@ -132,6 +133,28 @@ function revisarRecordatorios() {
   for (const h of H.hoyProgramados()) { if (!h.hora || H.reg(h, hoy)) continue; const ini = D.tmin(h.hora); if (ahora >= ini && ahora < ini + 30) aviso(`h${h.id}${hoy}`, `🔥 Hora de tu hábito: ${h.nombre}${h.minima ? ` (mínimo: ${h.minima})` : ''}`); }
   if (ahora >= D.tmin(S.cfg.horaFin) + 120 && ahora < D.tmin(S.cfg.horaFin) + 125 && !(S.dias[hoy] || {}).cerrado) aviso(`cierre${hoy}`, '🌙 ¿Cerramos el día? 3 minutos para revisar y dejar listo mañana.');
 }
+
+/* ---------- Recordatorios con la app cerrada (solo en el APK de Android) ---------- */
+function listaRecordatorios() {
+  const out = []; const ahora = Date.now(); const hasta = ahora + 3 * 864e5;
+  const at = (f, hm, menos = 0) => { const [y, m, d] = f.split('-').map(Number); const [h, mi] = hm.split(':').map(Number); return new Date(y, m - 1, d, h, mi).getTime() - menos * 60000; };
+  if (S.cfg.recordatorios !== 'Sí') return out;
+  for (let i = 0; i < 3; i++) {
+    const f = D.add(D.today(), i);
+    for (const h of H.hoyProgramados(f)) if (h.hora && !H.reg(h, f)) out.push({ t: at(f, h.hora), x: `🔥 Hora de tu hábito: ${h.nombre}${h.minima ? ` (mínimo: ${h.minima})` : ''}` });
+    for (const t of S.tareas.filter(x => x.fecha === f && x.hIni && T.abierta(x))) out.push({ t: at(f, t.hIni, 5), x: `✅ En 5 minutos: ${t.desc}` });
+    for (const e of S.eventos.filter(x => x.fecha === f && x.hIni && x.estado === 'Programado')) out.push({ t: at(f, e.hIni, Number(e.recordatorio || 15)), x: `📅 ${e.titulo} a las ${e.hIni}${e.lugar ? ' · ' + e.lugar : ''}` });
+    if (!(S.dias[f] || {}).p) out.push({ t: at(f, S.cfg.horaIni || '08:00', 15), x: '☀️ Buenos días. Planea tu día: elige tus 3 prioridades.' });
+    if (!(S.dias[f] || {}).cerrado) out.push({ t: at(f, D.mtime((D.tmin(S.cfg.horaFin) || 1080) + 120)), x: '🌙 ¿Cerramos el día? 3 minutos para revisar y dejar listo mañana.' });
+  }
+  return out.filter(x => x.t > ahora && x.t < hasta).sort((a, b) => a.t - b.t).slice(0, 60);
+}
+let alarmTimer = null;
+function programarAlarmas() {
+  if (!window.MiRumboAndroid || !S.onboarded) return;
+  clearTimeout(alarmTimer); alarmTimer = setTimeout(() => { try { MiRumboAndroid.programarRecordatorios(JSON.stringify(listaRecordatorios())); } catch (e) { console.error(e); } }, 800);
+}
+window.alVolver = () => { if (S.onboarded) { revisarRecordatorios(); programarAlarmas(); } };
 
 /* ---------- Tareas automáticas al abrir ---------- */
 function mantenimientoDiario() {
@@ -154,6 +177,7 @@ async function start() {
   setInterval(pomoTick, 1000);
   let dia = D.today(); setInterval(() => { if (D.today() !== dia) { dia = D.today(); mantenimientoDiario(); App.render(); } }, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { revisarRecordatorios(); if (D.today() !== dia) { dia = D.today(); mantenimientoDiario(); App.render(); } } });
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
+  if (window.MiRumboAndroid) { const s0 = save; save = () => { s0(); programarAlarmas(); }; programarAlarmas(); }
+  else if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
 }
 start();

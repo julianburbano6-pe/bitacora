@@ -7,14 +7,17 @@ const IO = {
     i.onchange = () => { if (i.files[0]) fn(i.files[0]); }; i.click();
   },
   download(blob, name) {
+    if (window.MiRumboAndroid) { IO.aBase64(blob).then(b64 => { const r = MiRumboAndroid.guardarArchivo(name, b64, blob.type || 'application/octet-stream'); toast(r === 'ok' ? `Guardado en Descargas/MiRumbo: ${name}` : `No se pudo guardar (${r})`, 4000); }); return; }
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
   },
+  aBase64: blob => new Promise(res => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.readAsDataURL(blob); }),
   async backup(share = false) {
     const name = `MiRumbo_copia_${D.today()}.json`;
     S.cfg.ultimoRespaldo = nowStamp();
     const blob = new Blob([JSON.stringify(S)], { type: 'application/json' });
     await saveNow();
+    if (share && window.MiRumboAndroid) { const r = MiRumboAndroid.compartirArchivo(name, await IO.aBase64(blob), 'application/json'); if (r !== 'ok') toast('No se pudo compartir: ' + r); rerender(); return; }
     if (share && navigator.canShare) {
       const file = new File([blob], name, { type: 'application/json' });
       if (navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: 'Copia Mi Rumbo' }); toast('Copia compartida ✓'); rerender(); return; } catch (e) { if (e.name === 'AbortError') return; } }
@@ -46,7 +49,8 @@ const IO = {
   excel() {
     const wb = XLSX.utils.book_new(); const t = IO.tablas();
     for (const [n, rows] of Object.entries(t)) { const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ '(vacío)': '' }]); XLSX.utils.book_append_sheet(wb, ws, n.slice(0, 31)); }
-    XLSX.writeFile(wb, `MiRumbo_${D.today()}.xlsx`); toast('Excel descargado ✓');
+    const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    IO.download(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `MiRumbo_${D.today()}.xlsx`); if (!window.MiRumboAndroid) toast('Excel descargado ✓');
   },
   csv(t) {
     let rows; if (TABLAS[t].virtual) rows = filasVirtual(t); else { const all = IO.tablas(); const map = { tareas: 'Tareas', habitos: 'Hábitos', objetivos: 'Objetivos', proyectos: 'Proyectos', hitos: 'Hitos', eventos: 'Agenda', bandeja: 'Bandeja', diario: 'Diario', decisiones: 'Decisiones', estrategia: 'Estrategia', revisiones: 'Revisiones' }; rows = all[map[t]] || []; }
@@ -129,7 +133,7 @@ const IO = {
     const doc = IO.pdfDoc(`Revisión ${r.tipo.toLowerCase()} · ${r.periodo}`, `${S.cfg.nombre || ''} · del ${D.long(r.snap.desde)} al ${D.long(r.snap.hasta)} · versión ${r.version}`);
     let y = IO.pdfTable(doc, ['Indicador', 'Valor'], Object.entries(SNAP_L).map(([k, l]) => [l, fmtSnap(k, r.snap[k])]), 38);
     IO.pdfTable(doc, ['Pregunta', 'Respuesta'], PREG_REV.map((p, i) => [p, r.resp?.[i] || '—']), y);
-    doc.save(`Revision_${r.tipo}_${r.periodo}.pdf`); toast('PDF descargado ✓');
+    IO.download(doc.output('blob'), `Revision_${r.tipo}_${r.periodo}.pdf`); if (!window.MiRumboAndroid) toast('PDF descargado ✓');
   },
   pdfPlan() {
     const y0 = String(S.cfg.anio); const doc = IO.pdfDoc(`Mi plan ${y0}`, `${S.cfg.nombre || ''} · generado el ${D.long(D.today())}`);
@@ -141,7 +145,7 @@ const IO = {
     if (hs.length) y = IO.pdfTable(doc, ['Hábito', 'Racha', 'Mejor', '7 días', '30 días', 'Reto'], hs.map(h => [h.nombre, H.racha(h), H.mejorRacha(h), pct(H.stats(h, D.add(D.today(), -6), D.today()).cumpl), pct(H.stats(h, D.add(D.today(), -29), D.today()).cumpl), `${H.reto(h).dia}/${H.reto(h).dur}`]), y);
     const ps = S.proyectos.filter(p => p.estado === 'Activo');
     if (ps.length) IO.pdfTable(doc, ['Proyecto', 'Fin', 'Avance', 'Previsto', 'Salud'], ps.map(p => [p.nombre, p.limite || '', pct(P.avance(p)), pct(P.previsto(p)), P.salud(p)]), y);
-    doc.save(`MiPlan_${y0}.pdf`); toast('PDF descargado ✓');
+    IO.download(doc.output('blob'), `MiPlan_${y0}.pdf`); if (!window.MiRumboAndroid) toast('PDF descargado ✓');
   },
 };
 const nombreT = id => (byId('tareas', id) || {}).desc || '';

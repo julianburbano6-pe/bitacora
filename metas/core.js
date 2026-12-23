@@ -108,7 +108,7 @@ const blankState = () => ({
 
 let S = blankState();
 let saveTimer = null;
-const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => Store.put('state', S).catch(e => console.error(e)), 150); };
+let save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => Store.put('state', S).catch(e => console.error(e)), 150); };
 const saveNow = () => Store.put('state', S);
 async function loadState() {
   await Store.open();
